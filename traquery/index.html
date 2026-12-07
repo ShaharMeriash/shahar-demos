@@ -213,6 +213,23 @@ const TIER_TIP = "Default payout = 20% margin off the revenue, rounded to the NE
 function offerById(id){ for (const a of DB.advertisers) for (const o of a.offers) if (o.id===id) return o; return null; }
 function advOfOffer(id){ for (const a of DB.advertisers) if (a.offers.some(o=>o.id===id)) return a; return null; }
 function pubById(id){ return DB.publishers.find(p=>p.id===id) || null; }
+// Rate-sheet fields — what publishers read on their sheet. Written by the
+// network crawl where the advertiser has a feed, by hand where it does not.
+const CATALOG_FIELDS = [
+  ["vertical","Vertical","Casino"],["offer_type","Offer type","Single Offer / Smartlink / Offer Wall"],
+  ["model","Model","CPA / CPL"],["external_id","Network campaign id","3106"],
+  ["min_deposit","Min deposit","Default: 20 EUR"],["baseline","Baseline","BA: 21 EUR; BE: 30 EUR"],
+  ["conversion_types","Conversion types","Qualified First Time Deposit, Registration"],
+  ["restricted_traffic","Restricted traffic","Adult, Incent"],
+];
+(function seedCatalog(){
+  const synced = new Date(Date.now()-7*3600e3).toISOString();
+  Object.assign(offerById(11), { network_status:"approved", synced_at:synced, external_id:"4101", vertical:"Casino", offer_type:"Single Offer", model:"CPA",
+    min_deposit:"Default: 20 EUR", conversion_types:"First Time Deposit", allowed_traffic:"Display, Search, Native, Push", restricted_traffic:"Adult, Incent",
+    comments:"Top Geos - US, UK, AU" });
+  Object.assign(offerById(12), { network_status:"approval_needed", synced_at:synced, external_id:"4117", vertical:"Casino", offer_type:"Single Offer", model:"CPA",
+    min_deposit:"Default: 25 EUR", baseline:"DE: 30 EUR", conversion_types:"Qualified First Time Deposit, Registration", allowed_traffic:"Display, Search, Email, SEO", restricted_traffic:"Incent" });
+})();
 (function seedProducts(){
   const defs = [[41,11,1],[42,11,2],[43,12,1],[44,12,3],[45,21,2],[46,21,3],[47,22,1],[48,22,2],[50,24,2]];
   DB.products = defs.map(([id,off,pub])=>({ id, offer_id:off, publisher_id:pub,
@@ -521,6 +538,12 @@ let RC = {
   connected:true, account:"demo@vane-labs.com",
   master:"1xDEMO-master-catalog", masterRows:42, masterAt:now0-7*3600e3, masterOk:true,
   lastError:null,
+  runs:[
+    { at:now0-7*3600e3,      stage:"publish", ok:false, line:"3 sheets, 1 failed · master 42 rows" },
+    { at:now0-7*3600e3-40e3, stage:"sync",    ok:true,  line:"Northstar Affiliates — 24 campaigns · 2 new · 1 paused · 3 rate changes" },
+    { at:now0-31*3600e3,     stage:"publish", ok:true,  line:"3 sheets · master 41 rows" },
+    { at:now0-31*3600e3-40e3,stage:"sync",    ok:true,  line:"Northstar Affiliates — 23 campaigns · 0 new · 0 paused · 0 rate changes" },
+  ],
   networks:[
     { name:"Northstar Affiliates", feed:true,  configured:true, offers:2, paused:0,
       last:{ ok:true, at:now0-7*3600e3, summary:"24 campaigns · 2 new · 1 paused · 3 rate changes" } },
@@ -1048,7 +1071,7 @@ function refire(id){
     .replace("{click_id}",ev.click_id||"").replace("{sub_id}",ev.sub_id||"")
     .replace("{payout}",(ev.payout||0).toFixed(2)).replace("{event}",ev.event||"").replace("{country}",ev.geo||"");
   refireArm=null;
-  toast(`✓ Re-fired — delivered on attempt ${ev.out_attempts}, rebuilt from the publisher's current postback URL`);
+  toast(`✓ Re-fired — accepted on attempt ${ev.out_attempts}, rebuilt from the publisher's current postback URL`);
   render();
 }
 function pbTrace(ev){
@@ -1060,7 +1083,9 @@ function pbTrace(ev){
   // processed), rejected (any other 4xx — final on the first attempt),
   // retried (only a 5xx or no answer).
   const st = ev.out_mode==="dup" ? `<span class="pos" ${tipAttr("Already processed = delivered","Their 400 “already processed” is their idempotency working — the conversion is on their side. It used to be read as a failure, retried five times over an hour, then alerted that they were not hearing about conversions. The opposite was true.")}>delivered — their “already processed” counts</span>`
-    : ev.out_sent ? `<span class="pos">delivered</span>`
+    // NOT "delivered": a 2xx means the partner's endpoint parsed the request,
+    // nothing more. The word has to match what the evidence supports.
+    : ev.out_sent ? `<span class="pos" title="A 2xx says their endpoint accepted the request, not that a conversion was created. Confirming that means checking their platform.">sent · accepted (not confirmed)</span>`
     : ev.out_mode==="rejected" ? `<span class="neg" ${tipAttr("Rejected — 4xx is final","The request itself is wrong — bad id, missing token, unknown goal — so the same bytes were not sent again. Alerted immediately with what to fix, instead of after five pointless retries.")}>rejected — 4xx is final, not retried</span>`
     : ev.out_attempts ? `<span class="neg">failed after ${ev.out_attempts} attempt(s) — 5xx / no answer</span>`
     : ev.is_test ? `<span style="color:var(--t3)">not sent — test conversion</span>`
@@ -1136,7 +1161,7 @@ function firePubClick(id){
     .replace("{event}",c.event).replace("{country}",c.geo);
   const ev=eventFromClick(c); ev.is_test=true; EVENTS.unshift(ev);
   pcResults[id]={ok:true, rev, pay, url, resp:"1"};
-  toast("✓ Test conversion booked on their click — flagged TEST, publisher postback delivered");
+  toast("✓ Test conversion booked on their click — flagged TEST, publisher postback sent · accepted");
   render();
 }
 function evCell(ev,k){
@@ -1592,6 +1617,7 @@ function saveOffer(id){
   const rev=g("eo-rev").value; o.default_revenue=rev!==""?parseFloat(rev):null;
   o.offer_url=g("eo-url").value.trim()||null;
   o.revenues=parseGeoAmounts(g("eo-geo").value).map(({country,amount})=>({country,revenue:amount}));
+  for(const k of [...CATALOG_FIELDS.map(f=>f[0]),"allowed_traffic","comments"]){ const el=g("ec-"+k); if(el) o[k]=el.value.trim()||null; }
   editOffer=null; toast("✓ Offer saved"); render();
 }
 function saveShare(prId){
@@ -1735,6 +1761,19 @@ function offerRowHtml(o){
       <input id="eo-url" class="inp mono" style="width:100%;margin-bottom:8px" value="${esc(o.offer_url||"")}" placeholder="https://advertiser.com/lp?cid={click_id}">
       <span class="slab" style="display:block;margin-bottom:3px">Geo revenue <span style="color:var(--t3);text-transform:none;letter-spacing:0">— what the advertiser pays you, per country · paste "US:150  GB:200 …"</span></span>
       <textarea id="eo-geo" class="inp mono" style="width:100%;resize:vertical" rows="2" placeholder="US:150  GB:200  AU:170">${esc(geoTxt)}</textarea>
+      <div style="border-top:1px solid rgba(39,64,47,.6);padding-top:8px;margin-top:8px">
+        <span class="slab" style="display:block;margin-bottom:5px">Rate sheet <span style="color:var(--t3);text-transform:none;letter-spacing:0;font-family:var(--fb);font-weight:400;margin-left:6px">${o.synced_at
+          ?`synced from the network ${o.synced_at.slice(0,16).replace("T"," ")} UTC — the next crawl overwrites these`
+          :"what publishers read on their sheet · vertical decides which tab (Casino / Sweepstakes)"}</span></span>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">
+          ${CATALOG_FIELDS.map(([k,label,ph])=>`<span><span style="display:block;font-size:12px;color:var(--t3);margin-bottom:2px">${label}</span>
+            <input id="ec-${k}" class="inp" style="width:100%" value="${esc(o[k]||"")}" placeholder="${esc(ph)}"></span>`).join("")}
+          <span style="grid-column:span 2"><span style="display:block;font-size:12px;color:var(--t3);margin-bottom:2px">Allowed traffic</span>
+            <input id="ec-allowed_traffic" class="inp" style="width:100%" value="${esc(o.allowed_traffic||"")}" placeholder="Display, Search, Email, SMS, Push, Native, SEO…"></span>
+          <span style="grid-column:span 2"><span style="display:block;font-size:12px;color:var(--t3);margin-bottom:2px">Comments <span style="opacity:.7">— publisher-facing</span></span>
+            <input id="ec-comments" class="inp" style="width:100%" value="${esc(o.comments||"")}" placeholder="Top Geos - GB, NL, BE | Payout range - 0.3$ - 8$"></span>
+        </div>
+      </div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
         <button class="abtn" onclick="editOffer=null;render()">Cancel</button>
         <button class="abtn confirm" onclick="saveOffer(${o.id})">Save</button>
@@ -1749,6 +1788,7 @@ function offerRowHtml(o){
     <span style="font-size:11px;color:var(--t3)">ID #${o.id}</span>
     ${o.event_name?`<span class="badge ok" style="font-family:var(--mono)" title="paid event">${o.event_name}</span>`:""}
     ${o.payout_model==="revshare"?`<span class="badge purple" ${tipAttr("Revshare — share of revenue","The advertiser values each conversion individually and sends the amount on the postback; there is no rate card to build. The only fixed term is the publisher's share, agreed on each product.")}>revshare</span>`:""}
+    ${o.network_status?`<span class="badge ${o.network_status==="approved"?"ok":o.network_status==="declined"?"no":"gray"}" style="text-transform:none;letter-spacing:0;font-family:var(--fb);font-weight:400" title="network status${o.synced_at?" · synced "+o.synced_at.slice(0,16).replace("T"," ")+" UTC":""}">${o.network_status==="approval_needed"?"approval needed":o.network_status}</span>`:""}
     ${(o.revenues||[]).length?`<span class="badge ok" style="font-family:var(--mono)" title="${(o.revenues||[]).map(r=>r.country+":"+r.revenue).join("  ")}">rev ×${o.revenues.length}</span>`:""}
     <button class="abtn" onclick="editOffer=${o.id};render()">Edit</button>
     <button class="abtn" ${tipAttr("Offer-level pause","Retire a whole campaign in one place. When an advertiser kills a campaign the OFFER is what died, and every product on it — now and later — should divert the same way: link alive, traffic to the publisher fallback, badged as fallback.")} onclick="togglePauseOffer(${o.id})">${oPaused?"Resume":"Pause"}</button>
@@ -1973,18 +2013,26 @@ function rcToggleGoogle(){
 function rcCrawl(name){
   const n=RC.networks.find(x=>x.name===name); if(!n||!n.feed) return;
   n.last={ok:true, at:Date.now(), summary:"24 campaigns · 0 new · 0 paused · 1 rate change"};
+  RC.runs.unshift({at:Date.now(), stage:"sync", ok:true, line:name+" — "+n.last.summary});
   toast("✓ "+name+": 24 campaigns · 0 new · 0 paused · 1 rate change — rates land on the offers; hand-set payouts kept and reported");
   render();
+}
+// Crawl every network with a feed, then rewrite every sheet — what the
+// 06:00 run does, on demand.
+function rcCrawlAll(){
+  RC.networks.filter(n=>n.feed).forEach(n=>rcCrawl(n.name));
+  rcPublish(null);
 }
 function rcPublish(pubId){
   if(!RC.connected){ toast("Connect Google first — nothing can be published yet"); return; }
   if(pubId==null){
     RC.sheets.forEach(s=>{ s.ok=true; s.error=null; s.at=Date.now(); });
     RC.masterAt=Date.now(); RC.masterOk=true;
+    RC.runs.unshift({at:Date.now(), stage:"publish", ok:true, line:`${RC.sheets.length} sheet${RC.sheets.length===1?"":"s"} · master ${RC.masterRows} rows`});
     toast(`✓ ${RC.sheets.length} sheets published · master ${RC.masterRows} rows — values only, other tabs left alone`);
   } else {
     const s=RC.sheets.find(x=>x.pub===pubId);
-    if(s){ s.ok=true; s.error=null; s.at=Date.now(); toast("✓ Sheet published — "+s.rows+" rows"); }
+    if(s){ s.ok=true; s.error=null; s.at=Date.now(); RC.runs.unshift({at:Date.now(), stage:"publish", ok:true, line:"1 sheet"}); toast("✓ Sheet published — "+s.rows+" rows"); }
   }
   render();
 }
@@ -2172,8 +2220,11 @@ function drawerHtml(){
               ?`<span class="badge ok">feed</span>
                 <span style="color:var(--t3);flex:1;min-width:160px">${n.last?`<span style="color:${n.last.ok?"var(--forest)":"var(--red)"}">${n.last.ok?"●":"✗"}</span> ${rcWhen(n.last.at)} — ${esc(n.last.summary)}`:"never crawled"}</span>
                 <button class="abtn confirm" onclick="rcCrawl('${esc(n.name)}')">Crawl now</button>`
-              :`<span style="color:var(--t3);flex:1">no feed — offers are edited by hand (Hierarchy → offer)</span>`}
+              :`<span style="color:var(--t3);flex:1">no feed — offers are edited by hand (Hierarchy → offer → Rate sheet fields)</span>`}
           </div>`).join("")}
+          <div style="display:flex;gap:8px;align-items:center;padding-top:2px">
+            <button class="abtn confirm" onclick="rcCrawlAll()">Crawl all + publish all</button>
+          </div>
         </div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:11.5px">
           <span class="slab">Master sheet</span>
@@ -2197,6 +2248,14 @@ function drawerHtml(){
             <span style="font-size:11px;color:var(--t3)">to add one: copy an existing partner sheet in Drive, share it with the connected account, paste its link here</span>
           </div>
         </div>
+        ${RC.runs.length?`<div style="font-size:11px">
+          <span class="slab" style="display:block;margin-bottom:4px">Recent runs</span>
+          ${RC.runs.slice(0,8).map(r=>`<div style="display:flex;gap:8px;color:var(--t3);padding:1px 0">
+            <span style="width:92px;flex-shrink:0;font-family:var(--mono)">${rcWhen(r.at)}</span>
+            <span style="width:52px;flex-shrink:0;color:${r.ok?"var(--forest)":"var(--red)"}">${r.stage}</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.line)}</span>
+          </div>`).join("")}
+        </div>`:""}
       </div>
     </div>`;
   const usagePanel = `

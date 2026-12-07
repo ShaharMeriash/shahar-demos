@@ -288,6 +288,44 @@ tr.frow td:hover,tr.frow:hover td{background:#fafbf8}
 tr.hoprow td{background:#f8f6ee}
 .ep-on{color:var(--forest);font-weight:600}.ep-off{color:var(--muted)}.ep-warn{color:var(--danger);font-weight:600}
 th .arr{color:var(--gold)}
+/* feeds (registry) */
+.fpill{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;padding:1px 8px;border-radius:10px}
+.fpill.live{background:rgba(10,79,50,.1);color:var(--forest)}
+.fpill.paused{background:rgba(189,140,61,.15);color:#8a6320}
+.fpill.manual{background:rgba(10,79,50,.06);color:var(--muted)}
+.fpill.err{background:rgba(192,57,43,.1);color:var(--danger)}
+.rg td{vertical-align:top}
+.rg td.cid{font-family:ui-monospace,Menlo,monospace;font-weight:600}
+.rg .rhint,.rhint{font-size:11.5px;color:var(--muted);font-weight:400}
+.rg label.rhint{display:inline-flex;align-items:center;gap:5px}
+.rg input[type=date]{padding:5px 8px;border:1px solid rgba(10,79,50,.2);border-radius:2px;font-family:var(--fb);font-size:12.5px;background:#fff;color:var(--ink)}
+.rg .supsub{font-size:11px;color:var(--muted);margin-top:2px}
+.rg .geo{font-size:11.5px;color:var(--muted)}
+.rg tfoot td{font-weight:600;border-top:2px solid var(--rule);border-bottom:none}
+.rg tfoot tr.sub td{font-weight:400;color:var(--muted);border-top:none;font-size:12px}
+.rg td.unreg{color:var(--danger);background:rgba(192,57,43,.06);white-space:normal;font-weight:400}
+.rg tr.excluded td{opacity:.45}
+.rg .labelin{width:150px;font-size:11.5px;padding:3px 6px}
+.rg .labelin::placeholder{color:var(--muted);opacity:.6;font-style:italic}
+.ract{color:var(--forest);cursor:pointer;font-size:11px}
+.ract.del{color:var(--danger)}
+.ract:hover{text-decoration:underline}
+.note.formerr,.formerr{color:var(--danger);font-size:12px}
+.rform{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:12px;margin:0 16px 12px;border:1px dashed var(--rule);border-radius:2px;background:rgba(10,79,50,.02)}
+.rform label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--muted)}
+.rform .formhead{grid-column:1/-1;font-size:12px;color:var(--muted)}
+.rform .wide{grid-column:span 2}
+.rform .full,.rform .actions{grid-column:1/-1}
+.rform .actions{display:flex;gap:8px;align-items:center}
+.rform input:disabled{opacity:.5}
+@media(max-width:800px){.rform{grid-template-columns:1fr 1fr}}
+.tokenbox{margin:0 16px 12px;padding:10px 12px;border:1px solid var(--rule);background:rgba(10,79,50,.03)}
+.tokenbox code{font-size:11px;background:var(--surface);padding:1px 5px;border:1px solid var(--rule);user-select:all}
+.tokenbox a.bm{display:inline-block;padding:2px 8px;border:1px dashed var(--forest);border-radius:3px;cursor:grab;white-space:nowrap;color:var(--forest)}
+.tokenbox details{margin-top:6px;font-size:12px}
+.tokenbox summary{cursor:pointer;color:var(--muted)}
+.tokenrow{display:flex;gap:8px;margin-top:8px}
+.tokenrow input{flex:1;max-width:460px}
 svg text{font-family:var(--fd);font-size:10px}
 </style>
 </head>
@@ -536,8 +574,8 @@ const dimLabel=k=>({lane:"Lane",platform:"Platform",media:"Media type",geo:"Geo"
 // sortc: up to two keys, so "supply partner, then date within partner" is one
 // shift-click away. k = a metric key, or "d_<dim>" for a dimension column.
 let S={tab:"cockpit",mode:"margin",dims:["lane"],grain:"auto",th:null,filt:[],sortc:[{k:"revenue",dir:-1}],
-  frange:"30d",ffrom:dISO(29),fto:dISO(0),fdims:["label"],fmetric:"revenue",fhours:8,frepull:false,
-  ff:{label:[],dsp:[],route:[],format:[],deal:[]},
+  frange:"30d",ffrom:dISO(29),fto:dISO(0),fdims:["platform","dsp"],fmetric:"revenue",fhours:8,frepull:false,fpplat:"",
+  ff:{platform:[],supply:[],label:[],dsp:[],route:[],format:[],deal:[]},
   pm:["revenue","profit"],dm:["revenue","profit"],pmedia:[...MEDIA],dmedia:[...MEDIA],pplat:[],dplat:[],dwin:14,
   // KPI summary defaults to the current month; ddedup = internal platform-to-
   // platform money counted once (untick to see gross legs for reconciliation)
@@ -1791,7 +1829,61 @@ for(const f of FEEDS){
     });
   }
 }
-const FEED_GROUPS=[["label","Name"],["dsp","DSP"],["partner","Partner"],["route","Route"],["feed","Feed"],
+/* ---- feed platforms ----
+   The feed tabs cover three platforms side by side plus hand-registered
+   external traffic sources. The original ten feeds live on the first; the
+   others are generated from their own seeded stream so nothing above shifts.
+   Platform $ is the platform's OWN count of a feed — only the first and the
+   third publish one; the second and external sources publish none.        */
+const FEED_PLATS={p3:"Platform Three",p5:"Platform Five",p6:"Platform Six",external:"External"};
+const FEED_PLAT_OPTS=[["","All platforms"],["p3","Platform Three"],["p5","Platform Five"],["p6","Platform Six"],["external","External sources"]];
+const FEED_DEFAULT_GROUPS=["platform","dsp"];   // on arrival and after Reset
+FEEDS.forEach(f=>{f.fp="p3";f.supply=FEED_PLATS.p3;});
+for(const r of FEED_FACTS){
+  r.fp="p3";r.fplat=FEED_PLATS.p3;r.supply=FEED_PLATS.p3;
+  // one feed where the platform counts ~7% more than the partner reports —
+  // the ±5% Match flag on the feeds page needs something to catch
+  if(r.feed===FEEDS[8].id)r.plat_revenue*=1.07;
+}
+const FEED_EXTRA=[
+  {id:"9177",label:"Supply A · new CTV lane",partner:"Supply A",dsp:"Demand G",route:"direct",format:"CTV",deal:"open",fp:"p3",scale:0.42e6,ecpm:9.4,fr:0.062,margin:0.15,hidden:true},
+  {id:"p5-41",label:"Supply B · CTV overflow",partner:"Supply B",dsp:"Demand C",route:"direct",format:"CTV",deal:"open",fp:"p5",scale:0.9e6,ecpm:14.2,fr:0.058,margin:0.15},
+  {id:"p5-44",label:"Supply A · in-app tail",partner:"Supply A",dsp:"Demand E",route:"direct",format:"banner",deal:"open",fp:"p5",scale:1.3e6,ecpm:5.1,fr:0.071,margin:0.15},
+  {id:"p5-52",label:"Supply F · video mix",partner:"Supply F",dsp:"Demand D",route:"reseller",format:"video",deal:"PMP",fp:"p5",scale:0.6e6,ecpm:8.8,fr:0.049,margin:0.15,status:"paused"},
+  {id:"p6-207",label:"Supply A · exchange CTV",partner:"Supply A",dsp:"Demand C",route:"direct",format:"CTV",deal:"open",fp:"p6",scale:1.1e6,ecpm:12.6,fr:0.066,margin:0.2,paf:0.968},
+  {id:"p6-212",label:"Supply B · exchange in-app",partner:"Supply B",dsp:"Demand G",route:"direct",format:"banner",deal:"open",fp:"p6",scale:1.6e6,ecpm:4.4,fr:0.083,margin:0.2},
+  {id:"p6-230",label:"Supply F · exchange web",partner:"Supply F",dsp:"Demand D",route:"direct",format:"video",deal:"open",fp:"p6",scale:0.75e6,ecpm:7.9,fr:0.044,margin:0.2},
+  {id:"ex-1",label:"Supply H CTV → Demand D",partner:"Supply H",dsp:"Demand D",route:"direct",format:"CTV",deal:"open",fp:"external",supply:"Supply H",scale:0.5e6,ecpm:15.5,fr:0.052,margin:0.15},
+  {id:"ex-2",label:"Supply J in-app → Demand E",partner:"Supply J",dsp:"Demand E",route:"direct",format:"banner",deal:"open",fp:"external",supply:"Supply J",scale:0.85e6,ecpm:5.8,fr:0.064,margin:0.15},
+];
+{
+  const r2=mulberry(8088);
+  for(const f of FEED_EXTRA){
+    f.status=f.status||"active";f.supply=f.supply||FEED_PLATS[f.fp];
+    for(let i=0;i<NDAYS;i++){
+      const back=NDAYS-1-i, dow=dDow(back), wk=(dow===0||dow===6)?0.79:1;
+      const part=back===0?(HOUR+1)/24:1;
+      // a paused feed books nothing from the day it was paused
+      const w=(0.85+r2()*0.3)*wk*part*(f.status==="paused"&&back<12?0:1);
+      const requests=f.scale*w;
+      const responses=requests*(0.28+r2()*0.1);
+      const impressions=requests*f.fr*(0.92+r2()*0.16);
+      const revenue=impressions/1000*f.ecpm*(0.94+r2()*0.12);
+      const cost=revenue*(1-f.margin);
+      FEED_FACTS.push({feed:f.id,label:f.label,partner:f.partner,dsp:f.dsp,route:f.route,format:f.format,
+        deal:f.deal,fp:f.fp,fplat:FEED_PLATS[f.fp],supply:f.supply,status:f.status,date:dISO(back),idx:i,
+        requests,responses,impressions,revenue,cost,
+        plat_revenue:f.fp==="p6"?revenue:f.fp==="p3"?revenue*(0.997+r2()*0.007):null,
+        failures:Math.round(requests/1e5*(r2()*3)),
+      });
+    }
+  }
+}
+const ALL_FEEDS=[...FEEDS,...FEED_EXTRA];
+// feeds the platform reports but the registry has never seen: not captured,
+// not booked, invisible — until the registry is synced on the feeds page
+const FEED_HIDDEN=new Set(FEED_EXTRA.filter(f=>f.hidden).map(f=>f.id));
+const FEED_GROUPS=[["platform","Platform"],["supply","Supply"],["label","Name"],["dsp","DSP"],["partner","Partner"],["route","Route"],["feed","Feed"],
                    ["format","Format"],["day","Day"],["month","Month"],["deal","Deal"],["status","Status"]];
 const FEED_COLS=[
   ["feeds","Feeds",n=>Math.round(n).toLocaleString()],
@@ -1824,30 +1916,35 @@ function feedRange(){
     default:          return {from:S.ffrom,to:S.fto};
   }
 }
-function feedRows(){
+function feedRows(platOv){
   const r=feedRange();
-  return FEED_FACTS.filter(x=>x.date>=r.from&&x.date<=r.to
+  return FEED_FACTS.filter(x=>x.date>=r.from&&x.date<=r.to&&!FEED_HIDDEN.has(x.feed)
+    &&(platOv?x.fp===platOv:(!S.ff.platform.length||S.ff.platform.includes(x.fplat)))
+    &&(!S.ff.supply.length ||S.ff.supply.includes(x.supply))
     &&(!S.ff.label.length  ||S.ff.label.includes(x.label))
     &&(!S.ff.dsp.length    ||S.ff.dsp.includes(x.dsp))
     &&(!S.ff.route.length  ||S.ff.route.includes(x.route))
     &&(!S.ff.format.length ||S.ff.format.includes(x.format))
     &&(!S.ff.deal.length   ||S.ff.deal.includes(x.deal)));
 }
-const feedKeyOf=(r,dim)=>dim==="day"?r.date:dim==="month"?r.date.slice(0,7):dim==="feed"?String(r.feed):r[dim];
+const feedKeyOf=(r,dim)=>dim==="day"?r.date:dim==="month"?r.date.slice(0,7):dim==="feed"?String(r.feed):dim==="platform"?r.fplat:r[dim];
 function feedAgg(rows,dims){
   const m=new Map();
   for(const r of rows){
     const k=dims.map(d=>feedKeyOf(r,d)).join(" ¦ ");
     let g=m.get(k);
-    if(!g){g={k,labels:dims.map(d=>feedKeyOf(r,d)),ids:new Set(),requests:0,responses:0,impressions:0,revenue:0,cost:0,plat_revenue:0,failures:0};m.set(k,g);}
+    if(!g){g={k,labels:dims.map(d=>feedKeyOf(r,d)),ids:new Set(),requests:0,responses:0,impressions:0,revenue:0,cost:0,plat_revenue:0,plat_base:0,has_plat:false,failures:0};m.set(k,g);}
     g.ids.add(r.feed);
     g.requests+=r.requests;g.responses+=r.responses;g.impressions+=r.impressions;
-    g.revenue+=r.revenue;g.cost+=r.cost;g.plat_revenue+=r.plat_revenue;g.failures+=r.failures;
+    g.revenue+=r.revenue;g.cost+=r.cost;g.failures+=r.failures;
+    // the platform's own count — only where the platform publishes one
+    if(r.plat_revenue!=null){g.plat_revenue+=r.plat_revenue;g.plat_base+=r.revenue;g.has_plat=true;}
   }
   return [...m.values()].map(feedDerive).sort((a,b)=>b.revenue-a.revenue);
 }
 function feedDerive(g){
   g.feeds=g.ids?g.ids.size:g.feeds;
+  if(g.has_plat===false)g.plat_revenue=null;
   g.partner_revenue=g.cost;                       // what the partner books as theirs
   g.profit=g.revenue-g.cost;
   g.fill=g.requests>0?g.impressions/g.requests:null;
@@ -1860,9 +1957,11 @@ function feedDerive(g){
    2-hour rolling ratio — a single 10-minute bucket is too thin to read. */
 function pulseSeries(){
   const slots=S.fhours*6, per=10/60;              // 10-minute buckets
-  const rows=feedRows();
+  // the pulse's own platform dropdown wins; on "All" it follows the page filter
+  const rows=feedRows(S.fpplat);
   const dayTotal=d=>{const t={requests:0,responses:0,impressions:0,revenue:0};
-    for(const r of FEED_FACTS)if(r.date===d&&rows.some(x=>x.feed===r.feed)){t.requests+=r.requests;t.responses+=r.responses;t.impressions+=r.impressions;t.revenue+=r.revenue;}
+    const ids=new Set(rows.map(x=>x.feed));
+    for(const r of FEED_FACTS)if(r.date===d&&ids.has(r.feed)){t.requests+=r.requests;t.responses+=r.responses;t.impressions+=r.impressions;t.revenue+=r.revenue;}
     return t;};
   const today=dayTotal(dISO(0)), yest=dayTotal(dISO(1));
   const endH=HOUR+1, startH=Math.max(0,endH-S.fhours);
@@ -1906,23 +2005,34 @@ function msPicker(id,list,label,chosen,pretty){
       </div></span></label>`;
 }
 const msList=id=>id==="group"?FEED_GROUPS.map(g=>g[0]):
-  id==="label"?[...new Set(FEEDS.map(f=>f.label))]:
+  id==="platform"?Object.values(FEED_PLATS):
+  id==="supply"?[...new Set(ALL_FEEDS.filter(f=>!FEED_HIDDEN.has(f.id)).map(f=>f.supply))]:
+  id==="label"?[...new Set(ALL_FEEDS.filter(f=>!FEED_HIDDEN.has(f.id)).map(f=>f.label))]:
   id==="dsp"?FEED_DSPS:id==="route"?FEED_ROUTES:id==="format"?FEED_FORMATS:FEED_DEALS;
 const msSel=id=>id==="group"?S.fdims:S.ff[id];
 function msToggle(id,ev){ev.stopPropagation();MS_OPEN=MS_OPEN===id?null:id;render();}
 function msPick(id,v){
   const a=msSel(id),i=a.indexOf(v);
   if(i>=0){if(id!=="group"||a.length>1)a.splice(i,1);}else a.push(v);
+  // grouping keeps the canonical order regardless of tick order, so the table
+  // reads the same whichever way the boxes were clicked
+  if(id==="group"){const ord=FEED_GROUPS.map(g=>g[0]);a.sort((x,y)=>ord.indexOf(x)-ord.indexOf(y));}
   MS_OPEN=id;render();
 }
 function msAll(id,on){
   const a=msSel(id);a.length=0;
-  if(on)a.push(...msList(id)); else if(id==="group")a.push("label");
+  if(on)a.push(...msList(id)); else if(id==="group")a.push(...FEED_DEFAULT_GROUPS);
   MS_OPEN=id;render();
 }
 document.addEventListener("click",()=>{if(MS_OPEN){MS_OPEN=null;if(S.tab==="feeds")render();}});
 function setFRange(v){S.frange=v;if(v!=="custom"){const r=feedRange();S.ffrom=r.from;S.fto=r.to;}render();}
 function setFDate(k,v){if(!v)return;S.frange="custom";S[k]=v;render();}
+function feedReset(){
+  for(const k in S.ff)S.ff[k]=[];
+  S.fdims=FEED_DEFAULT_GROUPS.slice();S.frange="30d";S.frepull=false;S.fpplat="";
+  const r=feedRange();S.ffrom=r.from;S.fto=r.to;
+  toast("Filters cleared");render();
+}
 function feedCsv(){toast("CSV export — the live page streams the same grouped rows straight from the ledger");}
 
 function pageFeeds(){
@@ -1930,10 +2040,13 @@ function pageFeeds(){
   const tot=feedDerive({ids:new Set(rows.map(x=>x.feed)),
     requests:rows.reduce((a,x)=>a+x.requests,0),responses:rows.reduce((a,x)=>a+x.responses,0),
     impressions:rows.reduce((a,x)=>a+x.impressions,0),revenue:rows.reduce((a,x)=>a+x.revenue,0),
-    cost:rows.reduce((a,x)=>a+x.cost,0),plat_revenue:rows.reduce((a,x)=>a+x.plat_revenue,0),
+    cost:rows.reduce((a,x)=>a+x.cost,0),plat_revenue:rows.reduce((a,x)=>a+(x.plat_revenue||0),0),
+    has_plat:rows.some(x=>x.plat_revenue!=null),
     failures:rows.reduce((a,x)=>a+x.failures,0)});
   const watched=FEEDS.filter(f=>f.watch&&rows.some(x=>x.feed===f.id));
-  const gap=tot.revenue?(tot.plat_revenue-tot.revenue)/tot.revenue:0;
+  // gap only over the rows whose platform publishes its own count
+  const platBase=rows.reduce((a,x)=>a+(x.plat_revenue!=null?x.revenue:0),0);
+  const gap=platBase?(tot.plat_revenue-platBase)/platBase:0;
 
   /* --- revenue / profit / impressions chart, one bar group per day --- */
   const byDay=feedAgg(rows,["day"]).sort((a,b)=>a.labels[0]<b.labels[0]?-1:1);
@@ -1975,6 +2088,8 @@ function pageFeeds(){
       <label class="fl"><span>From</span><input type="date" value="${r.from}" max="${r.to}" onchange="setFDate('ffrom',this.value)"></label>
       <label class="fl"><span>To</span><input type="date" value="${r.to}" min="${r.from}" onchange="setFDate('fto',this.value)"></label>
       ${msPicker("group",msList("group"),"Group by",S.fdims,k=>FEED_GROUPS.find(g=>g[0]===k)[1])}
+      ${msPicker("platform",msList("platform"),"Platform",S.ff.platform)}
+      <span title="Where the traffic comes from: ${FEED_PLATS.p3}, ${FEED_PLATS.p5}, ${FEED_PLATS.p6}, or an external source by name">${msPicker("supply",msList("supply"),"Supply",S.ff.supply)}</span>
       ${msPicker("label",msList("label"),"Name",S.ff.label)}
       ${msPicker("dsp",FEED_DSPS,"DSP",S.ff.dsp)}
       ${msPicker("route",FEED_ROUTES,"Route",S.ff.route)}
@@ -1983,6 +2098,7 @@ function pageFeeds(){
       <span style="margin-left:auto;display:flex;align-items:center;gap:12px">
         <label class="fl" style="flex-direction:row;align-items:center;gap:6px;white-space:nowrap" title="Off: read the ledger, re-pulling today only if the 10-minute capture has fallen behind. On: re-pull every day in the range from the partner APIs first.">
           <input type="checkbox" ${S.frepull?"checked":""} onchange="S.frepull=this.checked;render()"> force re-pull of range</label>
+        <span class="hint" style="cursor:pointer" onclick="feedReset()" title="Clear every filter and return to platform × DSP">reset</span>
         <span class="hint" style="cursor:pointer" onclick="feedCsv()">download CSV</span></span>
     </div>
     <div class="note">${rows.length.toLocaleString()} ledger rows · ${r.from} → ${r.to} · ${tot.feeds} feeds${S.frepull?" · re-pulling every day in the range from the partner APIs":" · reading the ledger, re-pulling today only if the capture has fallen behind"}</div>
@@ -2006,7 +2122,7 @@ function pageFeeds(){
       <span><span class="sw" style="background:rgba(10,79,50,.25)"></span>Impressions</span>
     </div>
     <div style="padding:4px 8px 10px">${chart}</div>
-    <div class="note">Platform gap is the partner's own revenue figure against ours over the same rows. Under a percent is normal counting drift; a widening gap is the first thing to take to them.</div>
+    <div class="note">Platform $ is the platform's own count (${FEED_PLATS.p3}, ${FEED_PLATS.p6}); ${FEED_PLATS.p5} and external sources publish none. Platform gap is the partner's own revenue figure against ours over the same rows. Under a percent is normal counting drift; a widening gap is the first thing to take to them.</div>
   </div>
 
   <div class="card">
@@ -2015,7 +2131,8 @@ function pageFeeds(){
       <span class="hint">updated ${nowStamp()}</span>
       <span style="margin-left:auto;display:flex;gap:8px">
         <select onchange="S.fmetric=this.value;render()">${Object.entries(PULSE_METRICS).map(([k,l])=>`<option value="${k}"${mk===k?" selected":""}>${l}</option>`).join("")}</select>
-        <select onchange="S.fhours=+this.value;render()">${[4,8,12,24].map(h=>`<option value="${h}"${S.fhours===h?" selected":""}>Last ${h}h</option>`).join("")}</select></span>
+        <select onchange="S.fhours=+this.value;render()">${[4,8,12,24].map(h=>`<option value="${h}"${S.fhours===h?" selected":""}>Last ${h}h</option>`).join("")}</select>
+        <select onchange="S.fpplat=this.value;render()" title="Platform for the pulse only — overrides the page's Platform filter here">${FEED_PLAT_OPTS.map(([k,l])=>`<option value="${k}"${S.fpplat===k?" selected":""}>${l}</option>`).join("")}</select></span>
     </div>
     <div class="flegend">
       <span><span class="sw" style="background:#0A4F32"></span>Today</span>
@@ -2063,6 +2180,461 @@ function bindFeedPulse(){
     tip.style.left=(flip?gx-tw-12:gx+12)+"px";tip.style.top=(svg.offsetTop+6)+"px";
   };
   svg.onmouseleave=()=>{guide.style.display="none";tip.style.display="none";};
+}
+
+/* ============ FEEDS (registry) ============
+   The feed registry behind feed stats: every feed on every platform, a live
+   report pulled from each feed's own stats link, and the sync / token /
+   manual-feed tools that keep the registry honest. Three platforms sit side
+   by side with hand-registered external traffic sources. Sync, save and
+   token actions are simulated locally.                                     */
+const usdc=v=>v==null||isNaN(v)?"–":"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const frN=v=>v==null||isNaN(v)?"–":Math.round(v).toLocaleString();
+const frPct=v=>{if(v==null||isNaN(v))return"–";const p=v*100;return(p>=1?p.toFixed(1):p>=0.01?p.toFixed(2):p>0?"<0.01":"0")+"%";};
+const REG_FORMATS=["CTV Video","IA Video","IA Banner","MW Banner","Desktop Banner"];
+const REG_GEOS=[["US"],["WW"],["DE","FR","IT","ES","NL","PL"],["US","CA"],["AU","NZ"],["UK"]];
+const RECON_TOL=0.05;
+function regRow(f,i){
+  const internal=f.partner==="Relay";   // our own relay is a server, not a buyer
+  return {id:String(f.id),fp:f.fp,supply:f.fp==="external"?f.supply:"",label:f.label,
+    partner:internal?"Vane Labs":f.dsp,dsp:f.dsp,ad_format:REG_FORMATS[i%REG_FORMATS.length],
+    deal:i%5===2?"vast":"ortb",cpm_buy:8+(i%3)*1.5,cpm_sell:10+(i%3)*1.75,
+    status:f.status==="paused"?"paused":"live",note:"",
+    qps:[1200,800,2500,400,1500,600][i%6],budget:i%3===0?null:[0,1500,250][i%3],
+    geo:REG_GEOS[i%REG_GEOS.length],wl:i%3===1?[420,1850,96,640][i%4]:0,quality:i%2?"vetted":"",
+    source:f.fp==="external"?"manual":"console",excluded:false,watch:!!f.watch,
+    payout:f.fp==="external"?0.85:null,api:true,
+    // which rule moved the money on this feed, if any
+    dedup:i===1||i===7?{mode:"shared-link",frac:0.031}:internal?{mode:"ep-share",frac:0.064}:null,
+    stale:i===5};
+}
+let REG=ALL_FEEDS.map((f,i)=>FEED_HIDDEN.has(f.id)?null:regRow(f,i)).filter(Boolean);
+const FR_DRAFT0={supply:"",label:"",payout_pct:"85",partner:"",id:"",ad_format:"CTV Video",status:"live",deal:"ortb",
+  cpm_buy:"",cpm_sell:"",qps:"",budget:"",geo:"",wl:"",ep_url:"",note:"",api_url:""};
+let FR={range:"today",from:dISO(0),to:dISO(0),plat:"",pulling:false,fetched:nowStamp(),
+  busy:"",note:"",noteErr:false,tokenOpen:false,form:"",editing:null,draft:{...FR_DRAFT0},err:""};
+
+const frId=c=>(c.fp==="p3"?"#":"")+esc(c.id);   // other platforms' ids carry their own prefix
+const frPlatCell=c=>`<span class="fpill ${c.fp==="p3"?"manual":"live"}">${FEED_PLATS[c.fp]||esc(c.fp)}</span>${
+  c.fp==="external"?`<div class="supsub" title="traffic source">${esc(c.supply||"?")}</div>`:""}`;
+const frKeep=c=>!FR.plat||c.fp===FR.plat;
+/* keep whatever is typed in the open form across re-renders */
+function frCap(){
+  const form=document.getElementById("rform");if(!form)return;
+  for(const k in FR_DRAFT0){const el=form.querySelector(`[name="${k}"]`);if(el)FR.draft[k]=el.value;}
+}
+function frRender(){frCap();render();}
+function frRange(v){
+  FR.range=v;
+  const first=dISO(0).slice(0,8)+"01";
+  if(v==="today"){FR.from=dISO(0);FR.to=dISO(0);}
+  else if(v==="yesterday"){FR.from=dISO(1);FR.to=dISO(1);}
+  else if(v==="7d"){FR.from=dISO(7);FR.to=dISO(1);}
+  else if(v==="30d"){FR.from=dISO(30);FR.to=dISO(1);}
+  else if(v==="month"){FR.from=first;FR.to=dISO(0);}
+  FR.fetched=nowStamp();frRender();
+}
+function frDate(k,v){if(!v)return;FR.range="custom";FR[k]=v;frRender();}
+function frPlat(v){FR.plat=v;frRender();}
+function frPull(){
+  if(FR.pulling)return;
+  FR.pulling=true;frRender();
+  setTimeout(()=>{FR.pulling=false;FR.fetched=nowStamp();frRender();},700);
+}
+/* one line per feed over the chosen range, read from the same ledger rows
+   feed stats uses, so the two pages can never disagree */
+function frReport(){
+  const out=[];
+  for(const c of REG){
+    if(c.excluded||!frKeep(c))continue;
+    const f=ALL_FEEDS.find(x=>String(x.id)===c.id);
+    const o={c,ok:!!(f&&c.api),error:c.api?(f?null:"no data yet"):"no API link",stale:!!c.stale,
+      requests:0,impressions:0,revenue:0,cost:0,ads:null,api:null};
+    if(o.ok){
+      let ads=0,has=false;
+      for(const r of FEED_FACTS){
+        if(String(r.feed)!==c.id||r.date<FR.from||r.date>FR.to)continue;
+        o.requests+=r.requests;o.impressions+=r.impressions;o.revenue+=r.revenue;o.cost+=r.cost;
+        if(r.plat_revenue!=null){ads+=r.plat_revenue;has=true;}
+      }
+      // third platform: revenue IS its own count; the partner's figure rides beside it
+      o.api=o.revenue*(c.fp==="p6"?(f.paf||1):1);
+      if(has){o.ads=ads;o.recon=ads>0.5?o.api/ads:null;}
+    }
+    o.profit=o.revenue-o.cost;
+    o.fill=o.requests>0?o.impressions/o.requests:null;
+    o.ecpm=o.impressions>0?o.revenue/o.impressions*1000:null;
+    out.push(o);
+  }
+  return out.sort((a,b)=>b.revenue-a.revenue);
+}
+/* totals are summed from the rows on screen, so the platform filter and the
+   footer always agree; with every platform shown, one line per platform
+   breaks the total down */
+function frSum(fs){
+  const t={ok:0,stale:0,failed:0,requests:0,impressions:0,revenue:0,cost:0,profit:0,ads:0,recon_api:0,off:0};
+  for(const f of fs){
+    if(f.ok)t.ok++;if(f.ok&&f.stale)t.stale++;if(!f.ok&&f.error!=="no API link")t.failed++;
+    t.requests+=f.requests;t.impressions+=f.impressions;t.revenue+=f.revenue;t.cost+=f.cost;t.profit+=f.profit;
+    if(f.ads!=null){t.ads+=f.ads;t.recon_api+=f.api||0;}
+    if(f.recon!=null&&Math.abs(1-f.recon)>RECON_TOL)t.off++;
+  }
+  t.fill=t.requests>0?t.impressions/t.requests:null;
+  t.ecpm=t.impressions>0?t.revenue/t.impressions*1000:null;
+  t.recon=t.ads>0.5?t.recon_api/t.ads:null;
+  return t;
+}
+function frTotalRow(label,t,strong){
+  const b=v=>strong?`<b>${v}</b>`:v;
+  return `<tr class="${strong?"":"sub"}">
+    <td colspan="7">${label} — ${t.ok} feeds ok${t.stale?`, ${t.stale} stale`:""}${t.failed?`, ${t.failed} failed`:""}${
+      t.off?` · <span class="fpill err">${t.off} off ±5%</span>`:""}</td>
+    <td class="num">${b(frN(t.requests))}</td><td class="num">${b(frN(t.impressions))}</td>
+    <td class="num">${frPct(t.fill)}</td><td class="num">${b(usdc(t.revenue))}</td>
+    <td class="num">${t.ads?usdc(t.ads):"–"}</td>
+    <td class="num">${t.recon==null?"–":(t.recon*100).toFixed(0)+"%"}</td>
+    <td class="num">${b(usdc(t.cost))}</td><td class="num">${b(usdc(t.profit))}</td>
+    <td class="num">${usdc(t.ecpm)}</td><td></td></tr>`;
+}
+function frReconCell(f){
+  if(f.recon==null)return"–";
+  const p=(f.recon*100).toFixed(0)+"%";
+  if(Math.abs(1-f.recon)<=RECON_TOL)return `<span class="rhint">${p}</span>`;
+  return `<span class="fpill err" title="impressions agree — the money doesn't. Billing dispute, not a traffic change.">${p}</span>`;
+}
+/* ---- sync / token (simulated) ---- */
+function frSync(fp,tokenSaved){
+  if(FR.busy)return;
+  const name=FEED_PLATS[fp];
+  FR.busy=fp;FR.noteErr=false;
+  FR.note=fp==="p3"?`Reading the ${name} console…`:`Logging in to ${name} and reading its campaigns…`;
+  frRender();
+  setTimeout(()=>{
+    const n=REG.filter(c=>c.fp===fp&&c.source!=="manual").length;
+    let bits,detail="";
+    if(fp==="p3"&&FEED_HIDDEN.size){
+      // the feed the platform knew and the registry didn't
+      const added=[];
+      ALL_FEEDS.forEach((f,i)=>{if(FEED_HIDDEN.has(f.id)){REG.push(regRow(f,i));added.push("#"+f.id);}});
+      FEED_HIDDEN.clear();
+      const ch=REG.find(c=>c.fp==="p3"&&c.source!=="manual"&&c.qps===800);
+      if(ch){ch.qps=1200;detail=`#${esc(ch.id)}: QPS 800 → 1,200`;}
+      bits=[`${n+added.length} campaigns in console`,`<b>${added.length} new</b> (${added.join(", ")})`];
+      if(ch)bits.push("<b>1 changed</b>");
+    }else bits=[fp==="p3"?`${n} campaigns in console`:`${n} campaigns in ${name}`,"already in sync"];
+    if(tokenSaved)bits.unshift("token saved");
+    FR.note=bits.join(" · ")+(detail?`<div class="rhint" style="margin-top:6px">${detail}</div>`:"");
+    FR.busy="";frRender();
+  },900);
+}
+function frToken(){FR.tokenOpen=!FR.tokenOpen;frRender();}
+function frTokenSave(){
+  const el=document.getElementById("fr-token");
+  if(!el||!el.value.trim()){if(el)el.focus();return;}
+  FR.tokenOpen=false;frSync("p3",true);   // demo: the pasted value is discarded, nothing leaves the page
+}
+function frCopySnippet(btn){
+  const t=document.getElementById("fr-snippet").textContent;
+  if(navigator.clipboard)navigator.clipboard.writeText(t).catch(()=>{});
+  btn.textContent="copied";setTimeout(()=>{btn.textContent="copy";},1500);
+}
+/* ---- manual campaign / external feed form (create + edit) ---- */
+function frOpen(kind){
+  const same=FR.form===kind&&!FR.editing;
+  FR.form="";FR.editing=null;FR.err="";FR.draft={...FR_DRAFT0};
+  if(!same)FR.form=kind;            // the same button again closes it
+  render();
+  const el=document.querySelector(`#rform [name="${kind==="ext"?"supply":"partner"}"]`);if(el)el.focus();
+}
+function frClose(){FR.form="";FR.editing=null;FR.err="";FR.draft={...FR_DRAFT0};render();}
+function frEdit(id){
+  const c=REG.find(x=>x.id===id);if(!c)return;
+  FR.form=c.fp==="external"?"ext":"ads";FR.editing=id;FR.err="";
+  FR.draft={...FR_DRAFT0,supply:c.supply||"",label:c.label||"",payout_pct:String(c.payout==null?85:+(c.payout*100).toFixed(2)),
+    partner:c.partner,id:c.id,ad_format:c.ad_format,status:c.status,deal:c.deal,
+    cpm_buy:c.deal==="vast"?String(c.cpm_buy):"",cpm_sell:c.deal==="vast"?String(c.cpm_sell):"",
+    qps:c.qps?String(c.qps):"",budget:c.budget==null?"":String(c.budget),geo:(c.geo||[]).join(","),wl:c.wl?String(c.wl):"",
+    ep_url:c.ep_url||"",note:c.note||"",api_url:c.api_url||""};
+  render();
+}
+function frSave(ev){
+  if(ev)ev.preventDefault();
+  frCap();
+  const d=FR.draft,ext=FR.form==="ext",vast=d.deal==="vast",need=[];
+  if(ext&&!d.supply.trim())need.push("traffic source");
+  if(ext&&!d.label.trim())need.push("feed name");
+  if(!d.partner.trim())need.push("partner");
+  if(vast&&!(Number(d.cpm_buy)>0&&Number(d.cpm_sell)>0))need.push("both CPM legs");
+  if(ext&&!vast&&(d.payout_pct===""||!(Number(d.payout_pct)>=0&&Number(d.payout_pct)<=100)))need.push("the source's share (0–100)");
+  if(need.length){FR.err="Missing: "+need.join(", ");return render();}
+  let c=FR.editing?REG.find(x=>x.id===FR.editing):null;
+  if(!c){
+    let id;
+    if(ext){id="ex-"+(Math.max(0,...REG.map(x=>/^ex-(\d+)$/.test(x.id)?Number(x.id.slice(3)):0))+1);}
+    else{
+      id=d.id.trim().replace(/[^\w-]/g,"")||("m"+(Math.max(0,...REG.map(x=>/^m(\d+)$/.test(x.id)?Number(x.id.slice(1)):0))+1));
+      if(REG.some(x=>x.id===id)){FR.err=`Campaign ID ${id} already exists`;return render();}
+    }
+    c={id,fp:ext?"external":"p3",source:"manual",excluded:false,watch:false,quality:"",dedup:null,stale:false};
+    REG.push(c);
+  }
+  Object.assign(c,{supply:ext?d.supply.trim():"",label:ext?d.label.trim():(c.label||""),partner:d.partner.trim(),dsp:c.dsp||d.partner.trim(),
+    ad_format:d.ad_format,status:d.status,deal:d.deal,cpm_buy:vast?Number(d.cpm_buy):null,cpm_sell:vast?Number(d.cpm_sell):null,
+    qps:Number(d.qps)||0,budget:d.budget===""?null:Number(d.budget),
+    geo:d.geo.trim()?d.geo.split(",").map(x=>x.trim().toUpperCase()).filter(Boolean):["WW"],wl:Number(d.wl)||0,
+    ep_url:d.ep_url.trim(),note:d.note.trim(),api_url:d.api_url.trim(),
+    payout:ext?(vast?null:Number(d.payout_pct)/100):null});
+  // seeded feeds already have a stats link behind them; a new one needs its own
+  if(!ALL_FEEDS.some(f=>String(f.id)===c.id))c.api=!!c.api_url;
+  FR.noteErr=false;
+  FR.note=`${frId(c)} saved`+(ALL_FEEDS.some(f=>String(f.id)===c.id)?"":
+    c.api?" · stats link registered — the first capture lands on the next 10-minute run (the demo has no history for a brand-new feed)"
+         :" · no stats API link yet — it stays out of the report until one is added");
+  FR.form="";FR.editing=null;FR.err="";FR.draft={...FR_DRAFT0};
+  render();
+}
+function frDel(id){
+  const c=REG.find(x=>x.id===id);if(!c)return;
+  if(!confirm(`Remove ${c.fp==="external"?`external feed ${id}`:`manual campaign #${id}`}?`))return;
+  REG=REG.filter(x=>x.id!==id);
+  if(FR.editing===id){FR.form="";FR.editing=null;}
+  frRender();
+}
+function frExcl(id){
+  const c=REG.find(x=>x.id===id);if(!c)return;
+  c.excluded=!c.excluded;c.exclude_reason=c.excluded?"duplicate stats URL — double counts":"";
+  toast(c.excluded?`${c.fp==="p3"?"#":""}${id} kept out of the report`:`${c.fp==="p3"?"#":""}${id} back in the report`);
+  frRender();
+}
+function frWatch(id){const c=REG.find(x=>x.id===id);if(!c)return;c.watch=!c.watch;frRender();}
+/* your own name for a feed — feed stats groups and filters by it */
+function frLabel(id,v){
+  const c=REG.find(x=>x.id===id);if(!c)return;
+  v=v.trim();if(!v||v===c.label)return;
+  c.label=v;
+  const f=ALL_FEEDS.find(x=>String(x.id)===id);if(f)f.label=v;
+  for(const r of FEED_FACTS)if(String(r.feed)===id)r.label=v;
+  toast(`Name saved — ${c.fp==="p3"?"#":""}${id} reads “${v}” in feed stats`);
+}
+function frDsp(id,v){
+  const c=REG.find(x=>x.id===id);if(!c||!v)return;
+  c.dsp=v;
+  const f=ALL_FEEDS.find(x=>String(x.id)===id);if(f)f.dsp=v;
+  for(const r of FEED_FACTS)if(String(r.feed)===id)r.dsp=v;
+  toast(`DSP saved — ${c.fp==="p3"?"#":""}${id} books under ${v}`);
+}
+/* restatement watch: what was booked at ingest against what the platform's
+   API returns today — reported only, nothing is rewritten */
+const FR_DRIFT=(()=>{
+  const f=[1,1.003,0.998,1.011,0.936,1,1.002],ids=new Set(FEEDS.map(x=>x.id)),days=[];
+  for(let b=7;b>=1;b--){
+    let rev=0,imp=0;const d=dISO(b);
+    for(const r of FEED_FACTS)if(r.date===d&&ids.has(r.feed)){rev+=r.revenue;imp+=r.impressions;}
+    const k=f[7-b],live=rev*k;
+    days.push({date:d,stored:rev,live,delta:live-rev,ratio:rev?live/rev:null,off:Math.abs(1-k)>RECON_TOL,imps:imp,live_imps:imp*(1+(k-1)*0.2)});
+  }
+  const offDay=days.find(x=>x.off);
+  const revs=[
+    {date:offDay.date,id:FEEDS[2].id,partner:FEEDS[2].dsp,side:"partner",from:-offDay.delta*1.9,to:-offDay.delta*0.9},
+    {date:days[3].date,id:FEEDS[0].id,partner:FEEDS[0].dsp,side:"platform",from:days[3].delta*4.1,to:days[3].delta*5.1},
+  ];
+  return {days,revs,stored:days.reduce((a,x)=>a+x.stored,0),live:days.reduce((a,x)=>a+x.live,0),off:days.filter(x=>x.off).length};
+})();
+
+function pageFeedReg(){
+  const P3=FEED_PLATS.p3,P5=FEED_PLATS.p5,P6=FEED_PLATS.p6;
+  const feeds=frReport();
+  const body=feeds.map(f=>{const c=f.c;return `<tr>
+      <td class="cid">${frId(c)}</td>
+      <td>${frPlatCell(c)}</td>
+      <td>${esc(c.partner)}</td>
+      <td>${esc(c.ad_format)}</td>
+      <td><span class="fpill ${c.deal==="vast"?"live":"manual"}">${esc(c.deal)}</span></td>
+      <td>${c.source==="manual"?'<span class="fpill manual">manual</span>':"console"}</td>
+      <td><span class="fpill ${c.status==="live"?"live":"paused"}">${esc(c.status)}</span></td>
+      <td class="num">${f.ok?frN(f.requests):"–"}</td>
+      <td class="num">${f.ok?frN(f.impressions):"–"}</td>
+      <td class="num">${f.ok?frPct(f.fill):"–"}</td>
+      <td class="num">${f.ok?usdc(f.revenue):"–"}${
+        !f.ok||!c.dedup||f.revenue<=0?"":c.dedup.mode==="shared-link"
+          ?`<div class="rhint" title="two feeds share one stats link — the link's revenue is split between them by impressions">−${usdc(f.revenue*c.dedup.frac)} shared link split</div>`
+          :`<div class="rhint" title="the partner EP also buys through another of our platforms — that route's same-day revenue is subtracted so this feed holds only its own">−${usdc(f.revenue*c.dedup.frac)} ${esc(c.dedup.mode)}</div>`}${
+        f.ok&&c.fp==="p6"&&Math.abs(f.revenue-f.api)>Math.max(0.01,f.revenue*0.01)
+          ?`<div class="rhint" title="what the partner's own stats link reports for the same days — revenue here is ${P6}'s count">partner: ${usdc(f.api)}</div>`:""}</td>
+      <td class="num">${f.ads==null?"–":usdc(f.ads)}</td>
+      <td class="num">${frReconCell(f)}</td>
+      <td class="num">${f.ok?usdc(f.cost):"–"}</td>
+      <td class="num">${f.ok?usdc(f.profit):"–"}</td>
+      <td class="num">${f.ok?usdc(f.ecpm):"–"}</td>
+      <td>${f.ok&&f.stale?'<span class="fpill paused" title="live pull failed (429) — showing the last good fetch">stale</span>'
+        :f.ok?"✓":`<span class="fpill err" title="${esc(f.error||"")}">${esc(f.error||"error")}</span>`}</td>
+    </tr>`;}).join("");
+  const plats=[...new Set(REG.filter(c=>!c.excluded).map(c=>c.fp))].sort();
+  const foot=[frTotalRow(FR.plat?`Total · ${FEED_PLATS[FR.plat]||FR.plat}`:"Total",frSum(feeds),true)];
+  if(!FR.plat&&plats.length>1)for(const pl of plats)foot.push(frTotalRow(`&nbsp;&nbsp;${FEED_PLATS[pl]||esc(pl)}`,frSum(feeds.filter(f=>f.c.fp===pl)),false));
+  // feeds the platform reports that the registry has never seen
+  const unreg=ALL_FEEDS.filter(f=>FEED_HIDDEN.has(f.id));
+  const unregRow=unreg.length&&(!FR.plat||FR.plat==="p3")?`<tr><td colspan="17" class="unreg">⚠ ${unreg.length} feed(s) exist in ${P3} but not in the registry — nothing is captured or booked for them until you run <b>Sync ${P3}</b>: ${
+    unreg.map(u=>{let imp=0,rev=0;for(const r of FEED_FACTS)if(r.feed===u.id&&r.date>=FR.from&&r.date<=FR.to){imp+=r.impressions;rev+=r.revenue;}
+      return `#${esc(u.id)} ${esc(u.dsp)} ${REG_FORMATS[ALL_FEEDS.indexOf(u)%REG_FORMATS.length]} (${frN(imp)} imps, ${usdc(rev)})`;}).join(" · ")}</td></tr>`:"";
+
+  const rows=REG.filter(frKeep);
+  const camp=rows.map(c=>`<tr${c.excluded?' class="excluded"':""}>
+      <td class="cid">${frId(c)}${c.excluded?`<div class="rhint" title="${esc(c.exclude_reason||"")}">excluded</div>`:""}${
+        c.watch?'<div class="rhint" title="any downward revision alerts">★ watched</div>':""}</td>
+      <td>${frPlatCell(c)}</td>
+      <td><input type="text" class="labelin" value="${esc(c.label||"")}" placeholder="name…" title="Your own name for this feed — group and filter by it in stats" onchange="frLabel('${esc(c.id)}',this.value)" onkeydown="if(event.key==='Enter')this.blur()"></td>
+      <td>${esc(c.partner)}</td>
+      <td>${c.partner==="Vane Labs"
+        ?`<select style="font-size:11.5px;padding:3px 6px" onchange="frDsp('${esc(c.id)}',this.value)"><option value="">— pick DSP —</option>${FEED_DSPS.map(p=>`<option${c.dsp===p?" selected":""}>${p}</option>`).join("")}</select>`
+        :`<span class="rhint">${esc(c.partner)}</span>`}</td>
+      <td>${esc(c.ad_format)}</td>
+      <td>${c.deal!=="vast"?'<span class="fpill manual">ortb</span>':`<span class="fpill live">vast</span><div class="rhint">$${Number(c.cpm_buy).toFixed(2)} / $${Number(c.cpm_sell).toFixed(2)}</div>`}</td>
+      <td><span class="fpill ${c.status==="live"?"live":"paused"}">${esc(c.status)}</span>${c.note?`<div class="rhint">${esc(c.note)}</div>`:""}</td>
+      <td class="num">${frN(c.qps)}</td>
+      <td class="num">${c.budget==null?"–":"$"+frN(c.budget)}</td>
+      <td>${!c.geo||!c.geo.length||c.geo[0]==="WW"?'<span class="geo">WW</span>'
+        :`<span class="geo" title="${esc(c.geo.join(", "))}">${esc(c.geo.slice(0,4).join(" "))}${c.geo.length>4?` +${c.geo.length-4}`:""}</span>`}</td>
+      <td class="num">${c.wl>0?frN(c.wl):'<span class="geo">RON</span>'}</td>
+      <td>${esc(c.quality||"–")}</td>
+      <td>${c.source==="manual"?'<span class="fpill manual">manual</span>':"console"}</td>
+      <td>${c.source==="manual"?`<a class="ract" onclick="frEdit('${esc(c.id)}')">edit</a> · <a class="ract del" onclick="frDel('${esc(c.id)}')">remove</a> · `:""}${
+        c.excluded?`<a class="ract" onclick="frExcl('${esc(c.id)}')">include</a>`:`<a class="ract del" onclick="frExcl('${esc(c.id)}')">exclude</a>`} · <a class="ract" onclick="frWatch('${esc(c.id)}')" title="Alert on ANY downward revision, ignoring the usual noise floors">${c.watch?"★ watched":"watch"}</a></td>
+    </tr>`).join("");
+
+  const d=FR.draft,ext=FR.form==="ext",vast=d.deal==="vast";
+  const v=k=>esc(d[k]??"");
+  const opt=(k,list)=>list.map(o=>{const [val,lab]=Array.isArray(o)?o:[o,o];return `<option value="${val}"${d[k]===val?" selected":""}>${lab}</option>`;}).join("");
+  const supplies=[...new Set(REG.filter(c=>c.fp==="external").map(c=>c.supply).filter(Boolean))].sort();
+  const form=!FR.form?"":`<form class="rform" id="rform" onsubmit="frSave(event)">
+      ${ext?`<div class="formhead">External feed — a partner EP on a traffic source we have no console for. Stats come from the partner's API link, like every other feed; it shows under its source in feed stats and the cockpit.</div>
+      <label>Traffic source *<input type="text" name="supply" list="fr-supplylist" placeholder="who sends the traffic, e.g. Supply H" value="${v("supply")}"></label>
+      <label>Feed name *<input type="text" name="label" placeholder="e.g. Supply H CTV → Demand D" value="${v("label")}"></label>
+      ${vast?"":`<label>Paid to source (% of revenue) *<input type="number" name="payout_pct" min="0" max="100" step="0.1" value="${v("payout_pct")}"></label>`}
+      <datalist id="fr-supplylist">${supplies.map(s=>`<option value="${esc(s)}"></option>`).join("")}</datalist>`:""}
+      <label>Partner *<input type="text" name="partner" placeholder="e.g. NewDemandCo — auto from the EP domain when known" value="${v("partner")}"></label>
+      ${ext?"":`<label>Campaign ID<input type="text" name="id" placeholder="auto (m1, m2…)" value="${v("id")}"${FR.editing?" disabled":""}></label>`}
+      <label>Ad format<select name="ad_format">${opt("ad_format",REG_FORMATS)}</select></label>
+      <label>Status<select name="status">${opt("status",[["live","Live"],["paused","Paused"]])}</select></label>
+      <label>Deal<select name="deal" onchange="frRender()">${opt("deal",[["ortb","oRTB (revshare)"],["vast","VAST (fixed CPM)"]])}</select></label>
+      <label>Buy CPM $ (paid to ${ext?"the source":P3}) *<input type="number" name="cpm_buy" min="0.01" step="0.01" placeholder="e.g. 10.00" value="${vast?v("cpm_buy"):""}"${vast?"":" disabled"}></label>
+      <label>Sell CPM $ (charged to partner) *<input type="number" name="cpm_sell" min="0.01" step="0.01" placeholder="e.g. 12.00" value="${vast?v("cpm_sell"):""}"${vast?"":" disabled"}></label>
+      <label>QPS<input type="number" name="qps" min="0" placeholder="0" value="${v("qps")}"></label>
+      <label>Budget $/day<input type="number" name="budget" min="0" placeholder="–" value="${v("budget")}"></label>
+      <label>GEO (comma ISO2, or WW)<input type="text" name="geo" placeholder="WW" value="${v("geo")}"></label>
+      <label>WL entries (0 = RON)<input type="number" name="wl" min="0" placeholder="0" value="${v("wl")}"></label>
+      <label class="wide">Endpoint URL<input type="text" name="ep_url" placeholder="https://…" value="${v("ep_url")}"></label>
+      <label class="wide">Note<input type="text" name="note" value="${v("note")}"></label>
+      <label class="full">Stats API link — use {{FROM_DATE}} / {{TO_DATE}} (or {{DATE_FROM}} / {{DATE_END}}) as date placeholders
+        <input type="text" name="api_url" placeholder="https://…?from={{FROM_DATE}}&amp;to={{TO_DATE}}" value="${v("api_url")}"></label>
+      <div class="actions">
+        <button class="btn" type="submit">${FR.editing?"Save changes":ext?"Add external feed":"Add campaign"}</button>
+        <button class="btn ghost" type="button" onclick="frClose()">Cancel</button>
+        <span class="formerr">${esc(FR.err)}</span>
+      </div>
+    </form>`;
+
+  const tokenbox=!FR.tokenOpen?"":`<div class="tokenbox">
+      <div class="rhint" style="white-space:normal">${P3} rotates console session tokens every few hours; the hourly watch syncs on its own while the saved one works and pings Slack when it dies. To refresh:
+        <b>1.</b> open a fresh ${P3} login link (if the console tab shows 401 errors, its session is already dead) ·
+        <b>2.</b> on that tab, click the bookmark <a class="bm" title="Drag me to your bookmarks bar once" onclick="toast('Drag this link to your bookmarks bar, then click it on the ${P3} console tab — it checks the session is alive before copying (simulated in the demo)')">📋 Copy ${P3} token</a> (drag it to your bookmarks bar once — it checks the session is alive and copies the whole token) ·
+        <b>3.</b> paste below. You can also paste the login link itself.
+        <details><summary>No bookmarks bar? Console fallback</summary>
+          Console (<b>⌥⌘J</b>) on the ${P3} tab, paste once (Chrome may ask you to type <code>allow pasting</code> first), Enter:
+          <code id="fr-snippet">t=JSON.parse(localStorage.console_session).token,copy(t),\`copied \${t.length} chars\`</code>
+          <button class="btn ghost" type="button" style="padding:2px 8px" onclick="frCopySnippet(this)">copy</button>
+        </details></div>
+      <div class="tokenrow">
+        <input type="text" id="fr-token" placeholder="paste session token…" autocomplete="off" spellcheck="false" onkeydown="if(event.key==='Enter')frTokenSave()">
+        <button class="btn" type="button" onclick="frTokenSave()">Save &amp; sync</button>
+        <button class="btn ghost" type="button" onclick="frToken()">Cancel</button>
+      </div>
+    </div>`;
+
+  const D=FR_DRIFT;
+  return `
+  <div class="card rg">
+    <div class="h"><span class="t">Feed report — direct from each API link</span>
+      <span style="margin-left:auto" class="row">
+        <select onchange="frRange(this.value)">${[["today","Today"],["yesterday","Yesterday"],["7d","Last 7 days"],["30d","Last 30 days"],["month","This month"],["custom","Custom range"]]
+          .map(([k,l])=>`<option value="${k}"${FR.range===k?" selected":""}>${l}</option>`).join("")}</select>
+        <label class="rhint">From <input type="date" value="${FR.from}" max="${FR.to}" onchange="frDate('from',this.value)"></label>
+        <label class="rhint">To <input type="date" value="${FR.to}" min="${FR.from}" onchange="frDate('to',this.value)"></label>
+        <select onchange="frPlat(this.value)" title="Filters both tables below">${FEED_PLAT_OPTS.map(([k,l])=>`<option value="${k}"${FR.plat===k?" selected":""}>${l}</option>`).join("")}</select>
+        <button class="btn" onclick="frPull()"${FR.pulling?" disabled":""}>Pull stats</button>
+      </span></div>
+    <div class="note" style="padding-bottom:4px">${FR.pulling?"Fetching every feed's API…":`${FR.from} → ${FR.to} · fetched ${FR.fetched}`}</div>
+    <div class="tbl-wrap"><table>
+      <thead><tr>
+        <th>ID</th><th>Platform</th><th>Partner</th><th>Format</th><th>Deal</th><th>Source</th><th>Status</th>
+        <th class="num">Requests</th><th class="num">Impressions</th><th class="num">Fill</th>
+        <th class="num">Revenue</th><th class="num" title="The platform's own count for the same feed (${P3}, ${P6}) — ${P5} and external sources publish none">Platform $</th>
+        <th class="num" title="partner revenue ÷ the platform's own count">Match</th>
+        <th class="num">Cost</th><th class="num">Profit</th><th class="num">eCPM</th><th>Fetch</th>
+      </tr></thead>
+      <tbody>${body||`<tr><td colspan="17" class="rhint">No feeds on this platform.</td></tr>`}</tbody>
+      <tfoot>${unregRow}${foot.join("")}</tfoot>
+    </table></div>
+    <div class="note" style="white-space:normal">Cost: oRTB = 85% of revenue payable to ${P3} (15% revshare), or the agreed share for an external source;
+      VAST = buy CPM × imps, with revenue = sell CPM × imps — when the partner's API disagrees with the rate math,
+      the API figure shows underneath. Fill = impressions / requests (– when the feed doesn't report requests).
+      ${P6} = 80% of revenue payable (20% revshare), and its revenue is ${P6}'s own count of the feed — the partner's
+      figure shows underneath when it differs.
+      <b>Match</b> compares what the partner reports against the platform's own count of the same feed; anything
+      beyond ±5% (the tolerance published in your IOs) is flagged and worth chasing — a gap while impressions
+      agree is a billing dispute, not a traffic change.</div>
+  </div>
+
+  <div class="card rg">
+    <div class="h"><span class="t">Restatement watch — booked vs ${P3} now</span>
+      <span class="sub">checked ${dISO(0)} 03:10 UTC · ${D.off} day(s) beyond ±5%</span></div>
+    <div class="note" style="padding-bottom:4px;white-space:normal">${P3} revises past days for about a week after the fact.
+      These are the figures the cockpit booked at ingest against what their API returns today —
+      <b>reported only, nothing is rewritten</b>. Checked nightly.</div>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Date</th><th class="num">Booked</th><th class="num">${P3} now</th><th class="num">Delta</th><th class="num">Ratio</th><th class="num">Booked imps</th><th class="num">Now imps</th></tr></thead>
+      <tbody>${D.days.map(r=>`<tr><td>${r.date}</td><td class="num">${usdc(r.stored)}</td><td class="num">${usdc(r.live)}</td>
+        <td class="num">${(r.delta<0?"−":"")+usdc(Math.abs(r.delta))}</td>
+        <td class="num">${r.ratio==null?"–":r.off?`<span class="fpill err">${(r.ratio*100).toFixed(0)}%</span>`:`<span class="rhint">${(r.ratio*100).toFixed(0)}%</span>`}</td>
+        <td class="num">${frN(r.imps)}</td><td class="num">${frN(r.live_imps)}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td>Total</td><td class="num">${usdc(D.stored)}</td><td class="num">${usdc(D.live)}</td>
+        <td class="num">${(D.live-D.stored<0?"−":"")+usdc(Math.abs(D.live-D.stored))}</td><td colspan="3"></td></tr></tfoot>
+    </table></div>
+    <div class="note" style="padding-bottom:2px"><b>Retroactive changes since the previous check</b> — which side revised a day that had already closed:</div>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Date</th><th>Feed</th><th>Partner</th><th>Who moved</th><th class="num">Was</th><th class="num">Now</th><th class="num">Delta</th></tr></thead>
+      <tbody>${D.revs.map(r=>`<tr><td>${r.date}</td><td class="cid">#${r.id}</td><td>${esc(r.partner)}</td>
+        <td><span class="fpill ${r.side==="partner"?"err":"manual"}">${r.side}</span></td>
+        <td class="num">${usdc(r.from)}</td><td class="num">${usdc(r.to)}</td>
+        <td class="num">${(r.to-r.from<0?"−":"")+usdc(Math.abs(r.to-r.from))}</td></tr>`).join("")}</tbody>
+    </table></div>
+  </div>
+
+  <div class="card rg">
+    <div class="h"><span class="t">Campaigns</span>
+      <span class="sub">${rows.length} feeds · ${rows.filter(c=>c.status==="live").length} live</span>
+      <span style="margin-left:auto" class="row">
+        <button class="btn ghost" onclick="frSync('p3')"${FR.busy?" disabled":""}>↻ Sync ${P3}</button>
+        <button class="btn ghost" onclick="frSync('p5')"${FR.busy?" disabled":""} title="Server-side login with PLATFORM_FIVE_USERNAME / PASSWORD">↻ Sync ${P5}</button>
+        <button class="btn ghost" onclick="frSync('p6')"${FR.busy?" disabled":""} title="Server-side login with PLATFORM_SIX_LOGIN / PASSWORD — also runs every 15 minutes on its own">↻ Sync ${P6}</button>
+        <button class="btn ghost" onclick="frToken()" title="paste a fresh console session token">🔑 Token</button>
+        <button class="btn ghost" onclick="frOpen('ads')">+ Manual campaign</button>
+        <button class="btn ghost" onclick="frOpen('ext')" title="A partner EP running on a traffic source we have no console for — stats from the partner's API, shown in feed stats and the cockpit">+ External feed</button>
+      </span></div>
+    ${FR.note?`<div class="note${FR.noteErr?" formerr":""}" style="white-space:normal">${FR.note}</div>`:""}
+    ${tokenbox}
+    ${form}
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>ID</th><th>Platform</th><th>Name</th><th>Partner</th><th>DSP</th><th>Format</th><th>Deal</th><th>Status</th>
+        <th class="num">QPS</th><th class="num">Budget</th><th>GEO</th><th class="num">WL</th><th>Quality</th><th>Source</th><th></th></tr></thead>
+      <tbody>${camp||`<tr><td colspan="15" class="rhint">No feeds on this platform.</td></tr>`}</tbody>
+    </table></div>
+    <div class="note" style="white-space:normal">Crawled from the ${P3} console. WL 0 = RON (run of network).
+      Manual rows are feeds buying ${P3} traffic that the console doesn't show.
+      <b>${P6}</b> rows are the demand feeds of our ${P6} account, synced every 15 minutes (status is observed: live = took requests yesterday or today).
+      <b>External</b> rows are partner EPs on traffic sources we have no console for, added by hand: the partner's stats API
+      is the revenue, the source is paid its agreed share, and they book under their source's name in feed stats and the cockpit.</div>
+  </div>`;
 }
 
 /* ============ PARTNER P&L ============
@@ -2500,7 +3072,7 @@ function pageEps(){
 /* ============ shell ============ */
 function setTab(t){S.tab=t;sync();window.scrollTo(0,0);}
 /* one flat nav, identical on every page — same order as the live product */
-const NAV=[["cockpit","cockpit"],["feeds","feed stats"],["eps","ep map"],["whitelist","whitelists"],["radar","radar"],["ops","ops"],["partners","partners"],["pnl","partner p&amp;l"],["mapper","mapper"]];
+const NAV=[["cockpit","cockpit"],["feedreg","feeds"],["feeds","feed stats"],["eps","ep map"],["whitelist","whitelists"],["radar","radar"],["ops","ops"],["partners","partners"],["pnl","partner p&amp;l"],["mapper","mapper"]];
 function navBar(){
   return NAV.map(([k,l])=>`<a class="${S.tab===k?'cur':''}" onclick="setTab('${k}')">${l}</a>`).join("");
 }
@@ -2515,7 +3087,7 @@ function headerRight(){
 function render(){
   $("#nav").innerHTML=navBar();
   $("#hdr").innerHTML=headerRight();
-  $("#main").innerHTML=({cockpit:pageCockpit,ops:pageOps,whitelist:pageWhitelist,partners:pagePartners,mapper:pageMapper,radar:pageRadar,feeds:pageFeeds,pnl:pagePnl,eps:pageEps})[S.tab]();
+  $("#main").innerHTML=({cockpit:pageCockpit,ops:pageOps,whitelist:pageWhitelist,partners:pagePartners,mapper:pageMapper,radar:pageRadar,feeds:pageFeeds,feedreg:pageFeedReg,pnl:pagePnl,eps:pageEps})[S.tab]();
   if(S.tab==="cockpit"){bindBandHover("pulse");bindBandHover("daily");}
   if(S.tab==="feeds")bindFeedPulse();
   if(S.tab==="pnl")bindPnl();

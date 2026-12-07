@@ -437,12 +437,16 @@ let notifs=[
 ];
 
 let wise={balances:[{cur:"USD",amount:84210.55,reserved:0},{cur:"EUR",amount:12940.00,reserved:1200},{cur:"AUD",amount:26485.30,reserved:0}],
-  transfers:[
-    {date:dISO(-2),fromV:18000,fromC:"USD",toV:27260,toC:"AUD",ref:"Payroll AUG",status:"outgoing_payment_sent"},
-    {date:dISO(-6),fromV:8400,fromC:"USD",toV:7690,toC:"EUR",ref:"Skyfield rev-share",status:"funds_converted"},
-    {date:dISO(-9),fromV:3300,fromC:"USD",toV:3300,toC:"USD",ref:"AWS invoice",status:"outgoing_payment_sent"},
-    {date:dISO(-13),fromV:12000,fromC:"USD",toV:12000,toC:"USD",ref:"INV-40217 received",status:"incoming_payment_waiting"},
-    {date:dISO(-20),fromV:2100,fromC:"USD",toV:3160,toC:"AUD",ref:"LinkedIn Ads",status:"cancelled"},
+  /* Everything on the account — card payments, direct debits, deposits,
+     conversions, transfers (not just send-money operations). */
+  activity:[
+    {id:"wa-90101",date:dISO(-2),title:"Team payroll run",secondary:"Batch transfer · 4 recipients",type:"TRANSFER",amount:"- 18,000.00 USD",status:"Completed"},
+    {id:"wa-90094",date:dISO(-4),title:"Converted USD to AUD",secondary:"12,000.00 USD → 18,372.00 AUD",type:"CONVERSION",amount:"+ 18,372.00 AUD",status:"Completed"},
+    {id:"wa-90088",date:dISO(-6),title:"Skyfield Media",secondary:"Supply payout",type:"TRANSFER",amount:"- 8,400.00 USD",status:"Completed"},
+    {id:"wa-90081",date:dISO(-8),title:"Nimbus Cloud",secondary:"Direct debit",type:"DIRECT_DEBIT",amount:"- 3,300.00 USD",status:"Completed"},
+    {id:"wa-90079",date:dISO(-9),title:"Quill AI",secondary:"Card ending 4417",type:"CARD_PAYMENT",amount:"- 240.00 USD",status:"Completed"},
+    {id:"wa-90066",date:dISO(-13),title:"Brightpath Leads",secondary:"Incoming transfer",type:"DEPOSIT",amount:"+ 12,000.00 USD",status:"Processing"},
+    {id:"wa-90052",date:dISO(-20),title:"Travel booking",secondary:"Card ending 4417",type:"CARD_PAYMENT",amount:"- 2,100.00 AUD",status:"Cancelled"},
   ]};
 
 let xero={
@@ -766,6 +770,7 @@ function modalPartner(title){const dis=canEdit()?"":"disabled";const rv=DR.id?re
       <div class="fg"><label class="label">Category</label><select class="inp" ${dis} onchange="DR.cat=this.value">${selOpts(settings.partnerCategories,DR.cat)}</select></div>
       <div class="fg" style="max-width:120px"><label class="label">Net Terms</label><input class="inp" ${dis} type="number" value="${DR.terms}" oninput="DR.terms=+this.value"></div>
     </div>
+    <div class="fg"><label class="label">Payer Names (bank / Wise)</label><input class="inp" ${dis} value="${esc((DR.payerNames||[]).join(", "))}" oninput="DR.payerNames=this.value.split(',').map(s=>s.trim()).filter(Boolean)" placeholder="Legal entities this partner pays under, comma-separated — e.g. Northlight Media Ltd"></div>
     <div class="frow">
       <div class="fg"><label class="label">Website</label><input class="inp" ${dis} value="${esc(DR.website)}" oninput="DR.website=this.value" placeholder="domain.com"></div>
       <div class="fg"><label class="label">Tags (comma separated)</label><input class="inp" ${dis} value="${esc(DR.tags.join(", "))}" oninput="DR._tags=this.value"></div>
@@ -1160,7 +1165,14 @@ function payReopen(id){const p=PAY(id);if(!p)return;
   if(p.sid)reconcileServiceExpenseDemo(p);
   render();toast("Payment reopened");}
 function payDue(id,v){const p=PAY(id);if(p&&v){p.due=v;render();}}
-function payAmount(id,v){const p=PAY(id);const n=Math.round(Number(v)*100)/100;if(p&&Number.isFinite(n)&&n>0&&n!==p.amount){p.amount=n;render();}}
+/* 0 is allowed: it records that this side was netted into the other direction's invoice. */
+function payAmount(id,v){const p=PAY(id);const n=Math.round(Number(v)*100)/100;if(p&&String(v).trim()!==""&&Number.isFinite(n)&&n>=0&&n!==p.amount){p.amount=n;}render();}
+/* A zero-value approved item (one side folded into the other direction's
+   invoice) is settled at 0 — nothing moves, nothing stays outstanding. */
+function paySettleNetted(id){const p=PAY(id);if(!p||p.amount!==0)return;
+  Object.assign(p,{status:"paid",paidAt:todayISO(),paidAmount:0,paidCurrency:p.currency,paidVia:"other",paidRef:`Netted into the ${p.dir==="payable"?"receivable":"payable"} invoice for ${mLabelLong(p.month)}`});
+  if(p.sid)reconcileServiceExpenseDemo(p);
+  render();toast("Settled at 0 — netted into the other direction's invoice");}
 function payDelete(id){payments=payments.filter(p=>p.id!==id);render();toast("Payment removed — the revenue entries behind it stay untouched");}
 function payToggleRecurring(id){const p=PAY(id);if(!p)return;p.recurring=!p.recurring;render();toast(p.recurring?"Repeats monthly — a fresh copy opens with each new month":"No longer recurring");}
 function payAttach(id){const p=PAY(id);if(!p)return;
@@ -1194,7 +1206,7 @@ function openMarkPaid(id){
 function renderMarkPaid(){
   const p=PAY(DR.pid);if(!p)return;
   const partner=p.pid?P(p.pid):null;
-  const parsed=Number(DR.amount),valid=DR.paidAt&&Number.isFinite(parsed)&&parsed>0;
+  const parsed=Number(DR.amount),valid=DR.paidAt&&String(DR.amount).trim()!==""&&Number.isFinite(parsed)&&(parsed>0||(parsed===0&&p.amount===0));
   const cross=DR.currency!==p.currency;
   const ccys=[...new Set([p.currency,...settings.currencies,"USD","AUD","ILS","EUR","GBP"])];
   const refTrim=DR.ref.trim();
@@ -1210,13 +1222,13 @@ function renderMarkPaid(){
     </div>
     <div class="fg"><label class="label">Payer / Reference (as it appears on the bank feed)</label>
       <input class="inp" value="${esc(DR.ref)}" onchange="DR.ref=this.value;renderMarkPaid()" placeholder="${partner?`e.g. the legal entity paying for ${esc(partner.name)}`:"e.g. transfer reference"}"></div>
-    ${cross&&valid?`<div style="font-size:12.5px;color:var(--gold-d);margin-bottom:8px">Settled in ${DR.currency}: ${money2(parsed,DR.currency)} received against ${money2(p.amount,p.currency)} approved (implied rate 1 ${p.currency} = ${(parsed/p.amount).toFixed(4)} ${DR.currency}). The P&amp;L now shows what landed.</div>`:""}
+    ${cross&&valid&&p.amount>0?`<div style="font-size:12.5px;color:var(--gold-d);margin-bottom:8px">Settled in ${DR.currency}: ${money2(parsed,DR.currency)} received against ${money2(p.amount,p.currency)} approved (implied rate 1 ${p.currency} = ${(parsed/p.amount).toFixed(4)} ${DR.currency}). The P&amp;L now shows what landed.</div>`:""}
     ${canRemember?`<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer"><input type="checkbox" ${DR.remember?"checked":""} onchange="DR.remember=this.checked" style="accent-color:#0A4F32">Remember "${esc(refTrim)}" as a payer name for ${esc(partner.name)} — future Wise transfers under this name auto-match.</label>`:""}`,
     `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" ${valid?"":"disabled"} onclick="submitMarkPaid()">✓ Mark Paid</button>`);
 }
 function submitMarkPaid(){
   const p=PAY(DR.pid);if(!p)return;
-  const parsed=Number(DR.amount);if(!(DR.paidAt&&Number.isFinite(parsed)&&parsed>0))return;
+  const parsed=Number(DR.amount);if(!(DR.paidAt&&String(DR.amount).trim()!==""&&Number.isFinite(parsed)&&(parsed>0||(parsed===0&&p.amount===0))))return;
   const refTrim=DR.ref.trim();
   Object.assign(p,{status:"paid",paidAt:DR.paidAt,paidAmount:Math.round(parsed*100)/100,paidCurrency:DR.currency,paidVia:DR.via,paidRef:refTrim||undefined});
   if(DR.remember&&refTrim.length>=3&&p.pid){const pt=P(p.pid);if(pt&&!(pt.payerNames||[]).includes(refTrim))pt.payerNames=[...(pt.payerNames||[]),refTrim];}
@@ -1295,6 +1307,9 @@ function pageRevenue(){
   const corp=revView==="corp";
   const opFx=fxE(opEntries()), expFx=fxE(expEntries());
   const md=corp?monthlyCorp(opFx,expFx):monthlyBusiness(opFx);
+  /* Category split follows the graph currency: corp = whole P&L ledger, business = operational only. */
+  const catFx=type=>{const c={};(corp?[...opFx,...expFx]:opFx).filter(e=>e.type===type).forEach(e=>{c[e.category]=(c[e.category]||0)+e.amount;});
+    return Object.entries(c).map(([name,value])=>({name,value})).sort((a,b)=>b.value-a.value);};
   const od=overduePayments();
   const tabs=[["pnl","P&L"],["payments","Payments"],["transactions","Transactions"]];
   const head=pageHead("Financial","Revenue",
@@ -1361,14 +1376,14 @@ function pageRevenue(){
       </svg>
       <div style="display:flex;gap:16px;padding:2px 10px 8px;font-family:var(--fd);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);flex-wrap:wrap">
         ${series.map(([,label,color,op])=>`<span><span style="display:inline-block;width:9px;height:9px;background:${color};opacity:${op};border-radius:1px;margin-right:5px"></span>${label}</span>`).join("")}
-        ${corp?`<span title="Business expenses are plotted on the right-hand axis — their own scale, so small monthly bills stay visible next to trading volume"><span style="display:inline-block;width:9px;height:3px;background:#E67E22;border-radius:1px;margin-right:5px;vertical-align:middle"></span>Expenses (right axis)</span>`:""}</div></div>`
-    :`<div class="two" style="padding:16px 18px">${[["Revenue by Category",byCategory("revenue"),"#0A4F32"],["Cost by Category",byCategory("cost"),"#C0392B"]].map(([label,data,color])=>{
+        ${corp?`<span title="Business expenses are plotted on the right-hand axis — their own scale, so small monthly bills stay visible next to trading volume"><span style="display:inline-block;width:9px;height:3px;background:#E67E22;border-radius:1px;margin-right:5px;vertical-align:middle"></span>Expenses (right)</span>`:""}</div></div>`
+    :`<div class="two" style="padding:16px 18px">${[["Revenue by Category",catFx("revenue"),"#0A4F32"],["Cost by Category",catFx("cost"),"#C0392B"]].map(([label,data,color])=>{
         const mx=Math.max(1,...data.map(d=>d.value));
         return `<div><div style="font-family:var(--fd);font-weight:600;font-size:13px;margin-bottom:10px">${label}</div>
         ${data.map(d=>`<div style="display:flex;align-items:center;gap:10px;margin-bottom:7px">
           <span style="font-family:var(--fd);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.06em;width:120px;flex-shrink:0;color:var(--ink)">${esc(d.name)}</span>
           <div style="flex:1;background:rgba(10,79,50,.06);border-radius:1px;height:12px"><div style="width:${(100*d.value/mx).toFixed(1)}%;height:100%;background:${color};border-radius:1px"></div></div>
-          <span style="font-family:var(--fd);font-weight:600;font-size:12px;color:var(--muted);width:64px;text-align:right">${fmt$(d.value)}</span></div>`).join("")}</div>`;}).join("")}</div>`;
+          <span style="font-family:var(--fd);font-weight:600;font-size:12px;color:var(--muted);min-width:64px;text-align:right;white-space:nowrap">${fmtC(d.value,fxCcy)}</span></div>`).join("")}</div>`;}).join("")}</div>`;
 
   const breakdown=buildBreakdown(revGroupBy), blocks=buildExpenseBlocks();
   const months=corp?[...new Set([...breakdown.map(s=>s.month),...blocks.keys()])].sort((a,b)=>b.localeCompare(a))
@@ -1390,7 +1405,7 @@ function pageRevenue(){
   </div>
   <div class="card"><div class="h"><span class="t">Analytics</span>
     <span style="margin-left:auto;display:inline-flex;gap:4px;align-items:center">
-      <select class="inp" style="width:76px;padding:4px 8px;font-size:12px;font-family:var(--fd);font-weight:700" title="Display currency — shared with the Dashboard; every amount converted at its transaction date (ECB daily rates)" onchange="setFxCcy(this.value)">
+      <select class="inp" style="width:76px;padding:4px 8px;font-size:12px;font-family:var(--fd);font-weight:700" title="Graph currency — every amount converted at its transaction date (ECB daily rates)" onchange="setFxCcy(this.value)">
         ${FX_CURRENCIES.map(c=>`<option value="${c}"${fxCcy===c?" selected":""}>${c}</option>`).join("")}</select>
       <button class="btn btn-sm" style="${revTab==="monthly"?"background:var(--forest);color:#fff;border:1px solid var(--forest)":"background:transparent;color:var(--muted);border:1px solid rgba(10,79,50,.2)"}" onclick="revTab='monthly';render()">Monthly Trend</button>
       <button class="btn btn-sm" style="${revTab==="category"?"background:var(--forest);color:#fff;border:1px solid var(--forest)":"background:transparent;color:var(--muted);border:1px solid rgba(10,79,50,.2)"}" onclick="revTab='category';render()">By Category</button></span></div>
@@ -1491,7 +1506,9 @@ function revPayments(){
     if(p.status==="approved")
       return `<span style="display:inline-flex;flex-direction:column;gap:2px">
         <span title="${p.approvedAt?`Approved ${fmtDate(p.approvedAt)} — attach the invoice (paperclip →) or let the Xero sync file it to move this to pending payment`:"Approved"}" style="display:inline-flex;align-items:center;gap:5px;font-family:var(--fd);font-weight:700;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:#2980B9;white-space:nowrap">▤ Amount approved</span>
-        <span style="font-size:11px;color:var(--muted);white-space:nowrap">awaiting invoice · attach or sync from Xero</span></span>`;
+        ${p.amount===0
+          ?(canEdit()?`<button type="button" class="btn" title="This side was folded into the other direction's invoice — settle it at 0 so nothing stays outstanding" onclick="paySettleNetted('${p.id}')" style="padding:2px 8px;font-size:10.5px;align-self:flex-start;background:var(--bg);color:var(--forest);border:1px solid var(--rule)">Settle · netted</button>`:"")
+          :`<span style="font-size:11px;color:var(--muted);white-space:nowrap">awaiting invoice · attach or sync from Xero</span>`}</span>`;
     return `<span style="display:inline-flex;align-items:center;gap:8px">
       <span title="${p.invoicedAt?`Invoiced ${fmtDate(p.invoicedAt)}`:"Invoiced"}${p.xeroNum?` — Xero ${p.xeroNum}`:""}" style="display:inline-flex;flex-direction:column;font-family:var(--fd);font-weight:700;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:#887B05;white-space:nowrap">Pending payment${p.xeroNum?`<span style="font-family:var(--fb);font-weight:500;font-size:10.5px;text-transform:none;letter-spacing:0;color:var(--muted)">Xero ${esc(p.xeroNum)}</span>`:""}</span>
       <button type="button" class="btn btn-sm btn-ghost ce" title="Record the received amount, currency, and payer" onclick="openMarkPaid('${p.id}')">Mark Paid</button></span>`;
@@ -1912,8 +1929,12 @@ function auSet(id,k,v,quiet){const p=AUP(id);if(!p)return;p[k]=v;if(!quiet){auDr
 
 /* ============================ wise ============================ */
 function pageWise(){
-  const sc={outgoing_payment_sent:"#0A4F32",funds_converted:"#0A4F32",incoming_payment_waiting:"#E67E22",processing:"#2980B9",cancelled:"#C0392B"};
-  return pageHead("Treasury · Admin Only","Wise",`<button class="btn btn-ghost btn-sm" onclick="render();toast('Balances refreshed from the Wise proxy')">↻ Refresh</button>`)+`
+  const sc={OUTGOING_PAYMENT_SENT:"#0A4F32",FUNDS_CONVERTED:"#0A4F32",COMPLETED:"#0A4F32",INCOMING_PAYMENT_WAITING:"#E67E22",PROCESSING:"#2980B9",CANCELLED:"#C0392B",FUNDS_REFUNDED:"#C0392B",BOUNCED_BACK:"#C0392B"};
+  const n2=v=>v.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+  /* Completed transfers the nightly reconciliation works from are part of the same feed. */
+  const feed=[...wiseActivities.map(a=>({id:a.id,date:a.date,title:a.title,secondary:a.dir==="in"?"Incoming transfer":"Direct debit",type:a.dir==="in"?"DEPOSIT":"DIRECT_DEBIT",
+      amount:`${a.dir==="in"?"+":"-"} ${n2(a.amount)} ${a.ccy}`,status:"Completed"})),...wise.activity].sort((a,b)=>b.date.localeCompare(a.date));
+  return pageHead("Treasury · Admin Only","Wise",`<button class="btn btn-ghost btn-sm" onclick="render();toast('Balances and activity refreshed from the Wise proxy')">↻ Refresh</button>`)+`
   <div class="card" style="padding:14px 18px;display:flex;align-items:center;gap:12px">
     <span style="width:10px;height:10px;border-radius:50%;background:#3CCC08;flex-shrink:0"></span>
     <span style="flex:1"><b style="font-size:14px">Vane Labs Pty Ltd</b><span style="font-size:12.5px;color:var(--muted);margin-left:10px">business profile · read-only</span></span>
@@ -1922,16 +1943,17 @@ function pageWise(){
   <div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
     ${wise.balances.map(b=>`<div class="kpi"><div class="l">${b.cur}</div><div class="v">${b.cur==="EUR"?"€":b.cur==="AUD"?"A$":"$"}${b.amount.toLocaleString(undefined,{minimumFractionDigits:2})}</div>${b.reserved?`<div class="s">${b.cur==="EUR"?"€":"$"}${b.reserved.toLocaleString()} reserved</div>`:""}</div>`).join("")}
   </div>
-  <div class="eyebrow" style="margin-bottom:8px">Recent Transfers</div>
+  <div class="eyebrow" style="margin-bottom:8px">Account Activity</div>
   <div class="card"><div class="tbl-wrap"><table>
-    <tr><th>Date</th><th class="num">From</th><th class="num">To</th><th>Reference</th><th>Status</th></tr>
-    ${wise.transfers.map(t=>`<tr><td style="color:var(--muted);font-size:12.5px">${fmtDate(t.date)}</td>
-      <td class="num">${t.fromC==="EUR"?"€":t.fromC==="AUD"?"A$":"$"}${t.fromV.toLocaleString()}</td>
-      <td class="num">${t.toC==="EUR"?"€":t.toC==="AUD"?"A$":"$"}${t.toV.toLocaleString()}</td>
-      <td style="font-size:12.5px;color:var(--muted)">${esc(t.ref)}</td>
-      <td><span style="font-family:var(--fd);font-weight:700;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:${sc[t.status]||"#4A5752"}">${t.status.replace(/_/g," ")}</span></td></tr>`).join("")}
+    <tr><th>Date</th><th>Description</th><th>Type</th><th>Amount</th><th>Status</th></tr>
+    ${feed.map(a=>`<tr><td style="color:var(--muted);font-size:12.5px;white-space:nowrap">${a.date?fmtDate(a.date):"—"}</td>
+      <td style="font-weight:500;font-size:13px">${esc(a.title)||"—"}${a.secondary?`<span style="color:var(--t3);font-size:11.5px;margin-left:8px">${esc(a.secondary)}</span>`:""}</td>
+      <td style="font-size:11px;color:var(--muted);font-family:var(--fd);font-weight:600;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap">${esc(a.type)||"—"}</td>
+      <td style="font-family:var(--fd);font-weight:700;font-size:13.5px;white-space:nowrap;color:${a.amount.trim().startsWith("-")?"#C0392B":"#0A4F32"}">${esc(a.amount)||"—"}</td>
+      <td><span style="font-family:var(--fd);font-weight:700;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:${sc[a.status.toUpperCase().replace(/ /g,"_")]||"#4A5752"}">${esc(a.status)||"—"}</span></td></tr>`).join("")
+      ||`<tr><td colspan="5" style="color:var(--muted);font-size:13px">No activity yet</td></tr>`}
   </table></div>
-  <div class="note">Balances and transfers are proxied live from the Wise API and never stored in shared CRM collections; the token lives server-side only, admin-only page.</div></div>`;
+  <div class="note">Balances and the full account activity feed (card payments, direct debits, deposits, conversions, transfers — business profile only) are proxied live from the Wise API and never stored in shared CRM collections; the token lives server-side only, admin-only page.</div></div>`;
 }
 
 /* ============================ xero ============================ */
